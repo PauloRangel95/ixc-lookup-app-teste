@@ -1532,7 +1532,8 @@ function _encOnuWire(ov){
     const porta=((ov.querySelector('#onu-porta')||{}).value||'').trim();
     if(!_onuCaixaSel){ toast('Selecione a caixa (CTO)','err'); return; }
     if(!porta){ toast('Informe a porta da caixa','err'); return; }
-    if(!confirm('AUTORIZAR a ONU '+sel.mac+' ('+sel.modelo+', slot/pon '+sel.slot+'/'+sel.pon+')\nCaixa: '+_onuCaixaSel.nome+' porta '+porta+'?\n\n⚠ Isto GRAVA na OLT REAL.')) return;
+    const _warnSenha=!_encDados.login_tem_senha?'\n\n⚠ ATENÇÃO: login SEM senha PPPoE — o cliente não vai autenticar até preencher a senha no IXC.':'';
+    if(!confirm('AUTORIZAR a ONU '+sel.mac+' ('+sel.modelo+', slot/pon '+sel.slot+'/'+sel.pon+')\nCaixa: '+_onuCaixaSel.nome+' porta '+porta+'?\n\n⚠ Isto GRAVA na OLT REAL.'+_warnSenha)) return;
     this.disabled=true; this.textContent='⏳ Autorizando...';
     try{
       const r=await fetch(WEBHOOK_OS_ACAO,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ acao:'onu_autorizar',
@@ -1547,13 +1548,32 @@ function _encOnuWire(ov){
 }
 // ── Configurar Dispositivo (ACS/TR-069): acha o aparelho do cliente e envia WiFi ──
 let _cfgDev=null;
+// Handler compartilhado do "Gravar na ONU" (envia o script de config/PPPoE via IXC — _24700).
+// Funciona mesmo sem aparelho no ACS: a config fica pendente e aplica quando o aparelho conectar.
+function _encGravarOnu(ov){
+  return async function(){
+    this.disabled=true; this.textContent='⏳ Gravando na ONU...'; const m=ov.querySelector('#cfg-onu-msg');
+    try{ const rr=await fetch(WEBHOOK_OS_ACAO,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'onu_gravar',id_login:_encDados.id_login})}).then(x=>x.json());
+      if(rr&&rr.ok){ toast('Config enviada à ONU ✓','ok'); this.textContent='✓ Gravado na ONU'; if(m){m.style.color='var(--g)';m.textContent='✓ '+(typeof rr.resumo==='string'?rr.resumo.slice(0,180):'ok');} }
+      else { this.disabled=false; this.textContent='📡 Gravar na ONU (enviar PPPoE/config)'; if(m){m.style.color='var(--r)';m.textContent='Falha: '+((rr&&(rr.erro||(typeof rr.resumo==='string'?rr.resumo:'')))||'erro');} }
+    }catch(e){ this.disabled=false; this.textContent='📡 Gravar na ONU (enviar PPPoE/config)'; toast('Erro ao gravar na ONU','err'); }
+  };
+}
 function _encCfgWire(ov){
   _cfgDev=null;
   const box=ov.querySelector('#cfg-dev'); if(!box) return;
   box.innerHTML='<div class="olt-status-msg cinza">Buscando aparelho do cliente no ACS...</div>';
   fetch(WEBHOOK_OS_ACAO,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'acs_dispositivo',id_login:_encDados.id_login})}).then(x=>x.json()).then(r=>{
     const d=(r&&r.dispositivos&&r.dispositivos[0])||null;
-    if(!d){ box.innerHTML='<div style="font-size:12px;color:var(--y)">⚠ Nenhum aparelho TR-069 (ACS) para este login. O roteador é configurado localmente (ex.: ONU bridge/Intelbras).</div>'; return; }
+    if(!d){
+      box.innerHTML='<div style="font-size:12px;color:var(--y);line-height:1.45">⚠ Aparelho ainda <b>não aparece no ACS</b> para este login.<br><span style="color:var(--tx2)">Se for ONU <b>bridge/Intelbras</b>, é normal (configuração local). Se for <b>TP-Link/roteador TR-069</b>, ele ainda não informou o ACS — confira se está ligado e online, e atualize. Pode já mandar a config abaixo: ela fica pendente e aplica quando o aparelho conectar.</span></div>'
+        +'<button class="btn-sm btn-blue" id="cfg-gravaronu" style="margin-top:8px;width:100%">📡 Gravar na ONU (enviar PPPoE/config)</button>'
+        +'<div id="cfg-onu-msg" style="font-size:11px;margin-top:3px;color:var(--tx2);word-break:break-word"></div>'
+        +'<button class="btn-sm btn-gray" id="cfg-refresh" style="margin-top:6px;width:100%">🔄 Atualizar status</button>';
+      const bg=ov.querySelector('#cfg-gravaronu'); if(bg) bg.onclick=_encGravarOnu(ov);
+      const rf0=ov.querySelector('#cfg-refresh'); if(rf0) rf0.onclick=()=>_encCfgWire(ov);
+      return;
+    }
     _cfgDev=d;
     const wf=r.wifi||{};
     const esc=s=>String(s==null?'':s).replace(/"/g,'&quot;');
@@ -1574,12 +1594,7 @@ function _encCfgWire(ov){
         : '<div style="margin-top:8px;font-size:12px;color:var(--y);line-height:1.4">⚠ Aparelho <b>offline</b> no ACS. Autorize a ONU (passo 📡) e aguarde o roteador conectar (1–2 min). O WiFi só sobe com o aparelho online.</div>'
           +'<button class="btn-sm btn-gray" id="cfg-refresh" style="margin-top:6px;width:100%">🔄 Atualizar status</button>');
     const bgrav=ov.querySelector('#cfg-gravaronu');
-    if(bgrav) bgrav.onclick=async function(){ this.disabled=true; this.textContent='⏳ Gravando na ONU...'; const m=ov.querySelector('#cfg-onu-msg');
-      try{ const rr=await fetch(WEBHOOK_OS_ACAO,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'onu_gravar',id_login:_encDados.id_login})}).then(x=>x.json());
-        if(rr&&rr.ok){ toast('Config enviada à ONU ✓','ok'); this.textContent='✓ Gravado na ONU'; if(m){m.style.color='var(--g)';m.textContent='✓ '+(typeof rr.resumo==='string'?rr.resumo.slice(0,180):'ok');} }
-        else { this.disabled=false; this.textContent='📡 Gravar na ONU (enviar PPPoE/config)'; if(m){m.style.color='var(--r)';m.textContent='Falha: '+((rr&&(rr.erro||(typeof rr.resumo==='string'?rr.resumo:'')))||'erro');} }
-      }catch(e){ this.disabled=false; this.textContent='📡 Gravar na ONU (enviar PPPoE/config)'; toast('Erro ao gravar na ONU','err'); }
-    };
+    if(bgrav) bgrav.onclick=_encGravarOnu(ov);
     if(on){
       const btn=ov.querySelector('#cfg-enviar');
       if(btn) btn.onclick=async function(){
@@ -1824,7 +1839,7 @@ function _osAtendimento(idChamado){
   const _lgs = (dadosAtual && dadosAtual.logins ? dadosAtual.logins : []);
   const _lgIdx = _lgs.findIndex(function(l){return String(l.id)===String(o.id_login);});
   const _lg = _lgIdx>=0 ? _lgs[_lgIdx] : null;
-  _encDados = { id_chamado:String(idChamado), relato:'', id_login:String(o.id_login||''), login_pppoe:(_lg&&_lg.login)||'', login_idx:(_lgIdx>=0?_lgIdx:0) };
+  _encDados = { id_chamado:String(idChamado), relato:'', id_login:String(o.id_login||''), login_pppoe:(_lg&&_lg.login)||'', login_idx:(_lgIdx>=0?_lgIdx:0), login_tem_senha:!!(_lg&&String(_lg.senha||_lg.password||'').trim()) };
   _encCarregarDiag(o);
   let status = String(o.status||'');
   let idx = 0;
@@ -1845,7 +1860,8 @@ function _osAtendimento(idChamado){
       after:(ov)=>_encRelatoWire(ov) },
     { ic:'📡', titulo:'Autorizar ONU', render:()=>{
         if(_encDados._onu_ok) return '<div style="color:var(--g);font-size:12px">✓ ONU autorizada — MAC '+(_encDados._onu_mac||'')+'</div>';
-        return '<div style="font-size:11px;color:var(--tx2);margin-bottom:6px">ONU ligada? Selecione a OLT e informe a GPON (slot/pon) para localizar.</div>'
+        const _avSenha=!_encDados.login_tem_senha?'<div style="font-size:11px;color:var(--y);background:rgba(234,179,8,.12);border:1px solid var(--y);border-radius:6px;padding:6px 8px;margin-bottom:6px;line-height:1.4">⚠ O login <b>'+(_encDados.login_pppoe||_encDados.id_login)+'</b> está <b>sem senha PPPoE</b> no cadastro. Autorize se quiser, mas o cliente <b>não vai autenticar</b> até a senha ser preenchida no IXC.</div>':'';
+        return _avSenha+'<div style="font-size:11px;color:var(--tx2);margin-bottom:6px">ONU ligada? Selecione a OLT e informe a GPON (slot/pon) para localizar.</div>'
         +'<label style="font-size:11px;color:var(--tx)">OLT / transmissor</label>'
         +'<select id="onu-olt" style="width:100%;margin:2px 0 6px;padding:6px;border:1px solid var(--b2);border-radius:6px;background:var(--bg);color:var(--tx)"><option value="">Carregando...</option></select>'
         +'<div style="display:flex;gap:6px;align-items:flex-end">'
