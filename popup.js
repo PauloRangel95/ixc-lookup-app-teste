@@ -1559,8 +1559,37 @@ function _encGravarOnu(ov){
     }catch(e){ this.disabled=false; this.textContent='📡 Gravar na ONU (enviar PPPoE/config)'; toast('Erro ao gravar na ONU','err'); }
   };
 }
+// Card "Configurar no roteador (manual)": enquanto o PPPoE não é automático, entrega
+// login + senha + VLAN prontos (com copiar) pro técnico digitar no WAN do equipamento.
+function _encManualCard(ov){
+  const host=ov.querySelector('#cfg-manual'); if(!host) return;
+  const lg=(dadosAtual&&dadosAtual.logins&&dadosAtual.logins[_encDados.login_idx])||{};
+  const login=String(_encDados.login_pppoe||lg.login||'');
+  const senha=String(lg.senha||lg.password||'');
+  const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  const bs='padding:4px 7px;border:1px solid var(--b2);border-radius:5px;background:var(--bg);color:var(--tx);cursor:pointer;font-size:12px;flex:0 0 auto';
+  const draw=(vlan)=>{
+    const row=(lbl,val,id,hid)=>'<div style="display:flex;align-items:center;gap:6px;margin-top:5px">'
+      +'<span style="width:88px;color:var(--tx2);font-size:11px">'+lbl+'</span>'
+      +'<code id="'+id+'" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--bg);border:1px solid var(--b2);border-radius:5px;padding:4px 6px;color:var(--tx);font-size:12px">'+(hid?'••••••••':(esc(val)||'—'))+'</code>'
+      +(hid?'<button data-eye="'+id+'" style="'+bs+'">👁</button>':'')
+      +'<button data-cp="'+esc(val)+'" style="'+bs+'">📋</button></div>';
+    host.innerHTML='<div style="border:1px solid var(--y);background:rgba(234,179,8,.08);border-radius:8px;padding:10px;margin-bottom:10px">'
+      +'<div style="font-size:12px;color:var(--tx);font-weight:600">📋 Configurar no roteador (manual)</div>'
+      +'<div style="font-size:10px;color:var(--tx2);margin:2px 0">Digite no WAN/PPPoE do equipamento.</div>'
+      +row('PPPoE login', login, 'encman-login', false)
+      +row('PPPoE senha', senha, 'encman-senha', true)
+      +row('VLAN (WAN)', vlan, 'encman-vlan', false)
+      +'</div>';
+    host.querySelectorAll('[data-cp]').forEach(b=>b.onclick=async()=>{ try{ await navigator.clipboard.writeText(b.getAttribute('data-cp')||''); toast('Copiado ✓','ok'); }catch(_){ toast('Erro ao copiar','err'); } });
+    const eye=host.querySelector('[data-eye]'); if(eye) eye.onclick=()=>{ const c=host.querySelector('#encman-senha'); if(!c)return; c._sh=!c._sh; c.textContent=c._sh?(senha||'—'):'••••••••'; };
+  };
+  draw('…');
+  fetch(WEBHOOK_OS_ACAO,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'listar',endpoint:'radpop_radio_cliente_fibra',params:{qtype:'radpop_radio_cliente_fibra.id_login',query:_encDados.id_login,oper:'=',rp:'1',page:'1',sortname:'radpop_radio_cliente_fibra.id',sortorder:'desc'}})}).then(x=>x.json()).then(r=>{ const reg=(r&&r.registros&&r.registros[0])||{}; draw(String(reg.vlan||'')); }).catch(()=>draw(''));
+}
 function _encCfgWire(ov){
   _cfgDev=null;
+  _encManualCard(ov);
   const box=ov.querySelector('#cfg-dev'); if(!box) return;
   box.innerHTML='<div class="olt-status-msg cinza">Buscando aparelho do cliente no ACS...</div>';
   fetch(WEBHOOK_OS_ACAO,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'acs_dispositivo',id_login:_encDados.id_login})}).then(x=>x.json()).then(r=>{
@@ -1882,7 +1911,7 @@ function _osAtendimento(idChamado){
           +'<div style="font-size:10px;color:var(--y);margin-top:4px">⚠ Grava na OLT real. VLAN herda da OLT. Confira MAC/slot/pon e a caixa.</div>'
         +'</div>'; },
       after:(ov)=>_encOnuWire(ov) },
-    { ic:'⚙️', titulo:'Configurar Dispositivo', render:()=>'<div style="font-size:11px;color:var(--tx2);margin-bottom:6px">Aparelho do cliente (TR-069/ACS) — status e envio de WiFi.</div><div id="cfg-dev"></div>',
+    { ic:'⚙️', titulo:'Configurar Dispositivo', render:()=>'<div style="font-size:11px;color:var(--tx2);margin-bottom:6px">Dados pra configurar no equipamento + status/WiFi (ACS).</div><div id="cfg-manual"></div><div id="cfg-dev"></div>',
       after:(ov)=>_encCfgWire(ov) },
     { ic:'📦', titulo:'Produtos / materiais', render:()=>'<div style="font-size:11px;color:var(--tx2);margin-bottom:6px">Materiais do seu almoxarifado'+(_prodAlmox?' ('+_prodAlmox.nome+')':'')+'. Busque, defina a quantidade e lance (ONU = informe o patrimônio).</div>'
         +'<input id="prod-busca" placeholder="🔎 buscar material..." style="width:100%;padding:7px 8px;border:1px solid var(--b2);border-radius:6px;background:var(--bg);color:var(--tx);margin-bottom:4px">'
