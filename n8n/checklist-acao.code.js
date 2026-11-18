@@ -19,6 +19,10 @@ const SUPA_URL = 'https://carajasnet-supabase.bwadmr.easypanel.host'; // base do
 const SUPA_KEY = 'COLE_A_SERVICE_ROLE_KEY_AQUI';                      // service_role (NÃO a anon)
 const BUCKET   = 'checklists';
 const FALLBACK_BASE64 = true;  // se o upload no Storage falhar, guarda base64 na linha
+// Este n8n corrompe upload binário (todos os helpers HTTP serializam o Buffer como JSON,
+// e fetch/require estão bloqueados). Por isso guardamos a foto como base64 no banco.
+// Quando o Storage binário for viável (nó HTTP Request binário ou upgrade do n8n), por true.
+const USAR_STORAGE = false;
 
 const REST = SUPA_URL.replace(/\/+$/,'') + '/rest/v1';
 const STO  = SUPA_URL.replace(/\/+$/,'') + '/storage/v1';
@@ -43,12 +47,20 @@ function slug(s){ return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').r
 function nowSP(){ const d=new Date(); return d.toISOString(); }
 function dateRef(body){ if(body && body.data_ref) return String(body.data_ref).slice(0,10); const d=new Date(Date.now()-3*3600*1000); return d.toISOString().slice(0,10); }
 
-// sobe UMA foto no Storage; devolve {url, storage_path} ou null
+// sobe UMA foto no Storage; devolve {url, storage_path}.
+// IMPORTANTE: o this.helpers.httpRequest do n8n JSON-ifica o Buffer
+// ({"type":"Buffer","data":[...]}) mesmo com json:false — guardava TEXTO no lugar
+// da imagem. Usamos fetch nativo (undici manda o Buffer CRU); fallback via stream.
 async function storagePut(path, buffer, contentType){
-  await this.helpers.httpRequest({ method:'POST', url:`${STO}/object/${BUCKET}/${path}`,
-    headers: supaHeaders({ 'Content-Type':contentType||'image/jpeg', 'x-upsert':'true' }),
-    body: buffer });
-  return { url: `${STO}/object/public/${BUCKET}/${path}`, storage_path: `${BUCKET}/${path}` };
+  const url = `${STO}/object/${BUCKET}/${path}`;
+  const headers = supaHeaders({ 'Content-Type':contentType||'image/jpeg', 'x-upsert':'true' });
+  // helper LEGADO request (lib `request`): manda Buffer cru, sem JSON-ificar.
+  if (this.helpers && typeof this.helpers.request === 'function'){
+    await this.helpers.request({ method:'POST', uri:url, headers, body: buffer, encoding:null });
+    return { url: `${STO}/object/public/${BUCKET}/${path}`, storage_path: `${BUCKET}/${path}` };
+  }
+  // sem helper binário → joga pro fallback base64 (a foto não se perde; o BI renderiza por data URI)
+  throw new Error('sem helper binario p/ Storage');
 }
 function decodeDataUrl(dataUrl){
   const m = String(dataUrl||'').match(/^data:([^;]+);base64,(.*)$/s);
@@ -67,8 +79,11 @@ async function processarFotos(fotos, meta){
     const nome = [slug(meta.tipo), slug(ft.categoria||'foto'), slug(momento), slug(ft.slot||ft.item_id||i)].join('_')+'_'+meta.checklist_id+'_'+i+'.'+dec.ext;
     const path = [meta.tipo, slug(meta.identificacao||'sem_id'), meta.data_ref, nome].join('/');
     let up=null;
-    try { up = await storagePut.call(this, path, dec.buffer, dec.contentType); }
-    catch(e){ falhas.push('foto '+i+' storage: '+errInfo(e)); up=null; }
+    if (USAR_STORAGE){
+      try { up = await storagePut.call(this, path, dec.buffer, dec.contentType); }
+      catch(e){ falhas.push('foto '+i+' storage: '+errInfo(e)); up=null; }
+    }
+    // USAR_STORAGE=false → up fica null → guarda base64 (FALLBACK_BASE64), BI renderiza por data URI
     const fRow = { checklist_id:meta.checklist_id, tipo:meta.tipo, identificacao:meta.identificacao||null, data_ref:meta.data_ref,
       categoria: ft.categoria||'obrigatoria', momento, slot: ft.slot||null,
       item_id: ft.item_id!=null?String(ft.item_id):null, item_label: ft.item_label||null,

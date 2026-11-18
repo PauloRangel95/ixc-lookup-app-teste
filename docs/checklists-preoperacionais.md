@@ -7,8 +7,17 @@ a auditoria do **Hermes** (varredura + comparação de fotos dia-a-dia).
 
 > Frontend sendo testado no repo `ixc-lookup-app-teste` (vai para o PWA de
 > produção `ixc-lookup-app`). O **backend é um fluxo NOVO e isolado** (webhook,
-> tabelas e bucket próprios — não toca nada que já roda), então vai direto para
-> **produção**: n8n `carajasnet-n8n…` + Supabase `carajasnet-supabase…`.
+> tabelas próprias — não toca nada que já roda): n8n `carajasnet-n8n…` +
+> Supabase `carajasnet-supabase…`.
+>
+> **ATUALIZAÇÃO (fotos = base64 no banco, não Storage):** este n8n corrompe
+> upload binário (todos os helpers HTTP serializam o Buffer como JSON; `fetch`
+> indisponível e `require` bloqueado no Code node). Por isso `USAR_STORAGE=false`
+> e a foto é guardada em `cks_pwa_checklist_fotos.foto_base64` (data URI); `url`
+> fica null. **Não precisa do bucket.** O gestor (BI) renderiza por base64.
+> **Privacidade = RLS** (bloco 5 do SQL): só usuário autenticado lê; anônimo não;
+> n8n grava via service_role. Follow-up: consertar Storage binário (nó HTTP
+> Request binário ou upgrade do n8n) p/ não pesar o banco em escala.
 
 ## Tipos (5, separados)
 | tipo | o quê | itens | fotos |

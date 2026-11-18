@@ -119,12 +119,31 @@ from base
 window w as (partition by placa, slot order by data_ref);
 
 -- ---------- 4) PERMISSÕES (PostgREST) ----------------------------------------
--- Sem isso: "permission denied" (42501). Mesmo padrão das outras tabelas.
+-- Escrita vem do n8n (service_role, ignora RLS). Leitura só p/ usuário LOGADO no
+-- BI (authenticated). Anônimo NÃO lê (as fotos têm placa/assinatura). Ver bloco 5.
 grant select, insert, update, delete on public.cks_pwa_checklists
-  to anon, authenticated, service_role;
+  to authenticated, service_role;
 grant select, insert, update, delete on public.cks_pwa_checklist_fotos
-  to anon, authenticated, service_role;
+  to authenticated, service_role;
 grant select on public.v_cks_pwa_veiculo_fotos_comparar
-  to anon, authenticated, service_role;
+  to authenticated, service_role;
 grant usage, select on all sequences in schema public
-  to anon, authenticated, service_role;
+  to authenticated, service_role;
+
+-- ---------- 5) PRIVACIDADE (RLS) ---------------------------------------------
+-- Só usuário autenticado no BI lê; anônimo não. service_role (n8n) ignora RLS.
+alter table public.cks_pwa_checklists        enable row level security;
+alter table public.cks_pwa_checklist_fotos   enable row level security;
+
+-- garante que anônimo não leia (nem direto, nem pela view)
+revoke all on public.cks_pwa_checklists                 from anon;
+revoke all on public.cks_pwa_checklist_fotos            from anon;
+revoke all on public.v_cks_pwa_veiculo_fotos_comparar   from anon;
+
+drop policy if exists sel_auth on public.cks_pwa_checklists;
+create policy sel_auth on public.cks_pwa_checklists
+  for select to authenticated using (true);
+
+drop policy if exists sel_auth on public.cks_pwa_checklist_fotos;
+create policy sel_auth on public.cks_pwa_checklist_fotos
+  for select to authenticated using (true);

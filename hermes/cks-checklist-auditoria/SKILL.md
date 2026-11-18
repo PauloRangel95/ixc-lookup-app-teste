@@ -10,7 +10,7 @@ Todo dia os técnicos preenchem checklists de segurança no PWA (veículo, escad
 
 ## Onde estão os dados (Supabase)
 - `cks_pwa_checklists` — 1 linha por envio. Campos-chave: `tipo` (veiculo|escada|cinto|furadeira|pt), `tecnico_nome`, `data_ref` (data do checklist), `identificacao` (placa do veículo / TAG do EPI / local da PT), `respostas` (jsonb: `[{id,pergunta,resposta,obs}]`), `tem_problema`, `qtd_problemas`, `cabecalho` (jsonb específico do tipo), `observacoes`, `status` (ok|bloqueado).
-- `cks_pwa_checklist_fotos` — 1 linha por foto. Campos: `checklist_id`, `tipo`, `identificacao`, `data_ref`, `categoria` (obrigatoria|problema|anexo), `slot` (veículo: lateral_esq|lateral_dir|frente|traseira|interna), `item_id` (item que gerou o problema), `item_label`, `url` (Storage público), `foto_base64` (fallback).
+- `cks_pwa_checklist_fotos` — 1 linha por foto. Campos: `checklist_id`, `tipo`, `identificacao`, `data_ref`, `categoria` (obrigatoria|problema|assinatura|anexo), `momento` (abertura|entrega), `slot` (veículo: lateral_esq|lateral_dir|frente|traseira|interna), `item_id`, `item_label`, `url`, `foto_base64`. **ATENÇÃO (modo atual):** a imagem vem em **`foto_base64`** (data URI `data:image/jpeg;base64,...`); `url` fica **null** (este n8n corrompe upload binário no Storage, então gravamos base64 no banco). Decodifique `foto_base64` pra ver/comparar a imagem. **RLS:** as tabelas só são lidas por usuário autenticado (service_role do agente/Hermes também lê).
 - `v_cks_pwa_veiculo_fotos_comparar` — view pronta: para cada (placa, slot) traz `url`, `data_ref` e `url_anterior`, `data_ref_anterior`. É o atalho para a comparação dia-a-dia.
 
 Leitura também pelo webhook de teste `POST /webhook/checklist-acao`:
@@ -43,7 +43,8 @@ select placa, slot, data_ref, url, data_ref_anterior, url_anterior
 from v_cks_pwa_veiculo_fotos_comparar
 where data_ref = current_date and url_anterior is not null;
 ```
-Para cada linha com `url` e `url_anterior`: **carregue as duas imagens e compare a MESMA face**. Reporte **apenas dano que apareceu hoje e não existia no dia anterior**: batida, amassado, arranhão/risco novo, farol/lanterna quebrado, trinca no vidro, pneu visivelmente diferente, adesivo/retrovisor faltando. Ignore diferença só de luz/ângulo/sujeira. Saída: **"Veículo {placa} — {slot}: possível dano novo ({descrição}). Compare {data_ref_anterior} × {data_ref}."** com as duas URLs.
+Obs.: no modo base64 a view traz `url` null — compare direto pela tabela `cks_pwa_checklist_fotos` (mesma `identificacao`+`slot`+`categoria='obrigatoria'`+`momento='abertura'`, decodificando `foto_base64`), pegando a `data_ref` de hoje e a anterior.
+Para cada par (hoje × anterior): **carregue as duas imagens e compare a MESMA face**. Reporte **apenas dano que apareceu hoje e não existia no dia anterior**: batida, amassado, arranhão/risco novo, farol/lanterna quebrado, trinca no vidro, pneu visivelmente diferente, adesivo/retrovisor faltando. Ignore diferença só de luz/ângulo/sujeira. Saída: **"Veículo {placa} — {slot}: possível dano novo ({descrição}). Compare {data_ref_anterior} × {data_ref}."** com as duas URLs.
 
 Regras da comparação:
 - Compare par a par por `slot` (nunca lateral esq. com lateral dir.).
