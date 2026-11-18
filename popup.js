@@ -4422,6 +4422,7 @@ document.getElementById('btn-logout').addEventListener('click', () => {
     },
     escada: {
       titulo:'Escadas e Passarelas', icone:'🪜', ident:'tag', identLabel:'Identificação/TAG',
+      selfie:{slot:'selfie', label:'Selfie do colaborador com o equipamento'},
       header:[
         {k:'objeto', label:'Objeto da inspeção'},
         {k:'tag',    label:'Identificação / TAG', req:true},
@@ -4440,6 +4441,7 @@ document.getElementById('btn-logout').addEventListener('click', () => {
     },
     cinto: {
       titulo:'Cinto de Segurança', icone:'🦺', ident:'tag', identLabel:'Identificação/TAG',
+      selfie:{slot:'selfie', label:'Selfie do colaborador com o equipamento'},
       header:[
         {k:'fornecedor', label:'Fornecedor de serviço'},
         {k:'objeto',     label:'Objeto da inspeção'},
@@ -4463,6 +4465,7 @@ document.getElementById('btn-logout').addEventListener('click', () => {
     },
     furadeira: {
       titulo:'Furadeira Portátil', icone:'🛠️', ident:'tag', identLabel:'Identificação/TAG',
+      selfie:{slot:'selfie', label:'Selfie do colaborador com o equipamento'},
       header:[
         {k:'fornecedor', label:'Fornecedor de serviço'},
         {k:'objeto',     label:'Objeto da inspeção'},
@@ -4486,6 +4489,7 @@ document.getElementById('btn-logout').addEventListener('click', () => {
     },
     pt: {
       titulo:'Permissão de Trabalho (PT)', icone:'📋', especial:true, ident:'local', identLabel:'Local de trabalho',
+      selfie:{slot:'selfie', label:'Selfie do colaborador no local'},
       campos:[
         {k:'data_inicial', label:'Data inicial', tipo:'date'},
         {k:'hora_inicial', label:'Hora inicial', tipo:'time'},
@@ -4759,9 +4763,11 @@ document.getElementById('btn-logout').addEventListener('click', () => {
       '<div style="margin-top:14px"><div style="font-weight:700;font-size:13px;color:var(--tx);margin-bottom:4px">📷 Fotos obrigatórias <span style="color:var(--r)">*</span></div>'
       +'<div style="font-size:11px;color:var(--tx2);margin-bottom:8px">Registre as 5 faces. Pode tirar <strong>mais de uma por face</strong> (carro grande, aproxime pra pegar o detalhe). A foto tirada <strong>não pode ser apagada</strong>.</div>'
       + d.fotosObrig.map(f=> fgrupo('obrig:'+f.slot, f.label, true, (f.slot==='lateral_esq'||f.slot==='lateral_dir')?'(use o "+" p/ frente e traseira da lateral)':'')).join('')
-      + (d.selfie ? fgrupo('selfie:'+d.selfie.slot, '🤳 '+d.selfie.label, true, '(prova de presença — câmera frontal)', 'user', '🤳 Tirar selfie') : '')
       +'</div>'
     ) : '';
+    // selfie do colaborador (prova de presença) — em TODOS os tipos
+    const selfieB = d.selfie ? ('<div style="margin-top:14px"><div style="font-weight:700;font-size:13px;color:var(--tx);margin-bottom:4px">🤳 Selfie <span style="color:var(--r)">*</span></div>'
+      + fgrupo('selfie:'+d.selfie.slot, d.selfie.label, true, '(prova de presença — câmera frontal)', 'user', '🤳 Tirar selfie') + '</div>') : '';
 
     const itens = d.itens.map((q,i)=>{
       const id=i+1;
@@ -4783,6 +4789,7 @@ document.getElementById('btn-logout').addEventListener('click', () => {
       + '<div style="font-weight:700;font-size:12px;color:var(--tx);margin:6px 0 2px">Dados</div>'
       + hdr
       + fotosObrig
+      + selfieB
       + '<div style="margin-top:14px;font-weight:700;font-size:13px;color:var(--tx)">Itens de verificação</div>'
       + '<div style="font-size:11px;color:var(--tx2);margin-bottom:2px">Qualquer "Não" bloqueia o uso até avaliação da Segurança do Trabalho e exige foto.</div>'
       + itens
@@ -4907,6 +4914,7 @@ document.getElementById('btn-logout').addEventListener('click', () => {
       +'<label style="display:block;font-size:11px;color:var(--tx2);margin:6px 0 2px">Descrição do trabalho</label>'
       +'<textarea data-descricao rows="2" style="width:100%;padding:8px;border:1px solid var(--b2);border-radius:6px;background:var(--bg);color:var(--tx);font-size:12px;font-family:inherit"></textarea>'
       + grupos
+      + (d.selfie ? ('<div style="margin-top:14px"><div style="font-weight:700;font-size:13px;color:var(--tx);margin-bottom:4px">🤳 Selfie <span style="color:var(--r)">*</span></div>'+fgrupo('selfie:'+d.selfie.slot, d.selfie.label, true, '(prova de presença — câmera frontal)', 'user', '🤳 Tirar selfie')+'</div>') : '')
       +'<div style="margin-top:14px"><div style="font-weight:700;font-size:13px;color:var(--tx);margin-bottom:4px">📷 Fotos (opcional)</div>'
         +'<div class="pt-fotos" style="display:flex;gap:6px;flex-wrap:wrap"></div>'
         +'<label style="display:inline-block;margin-top:6px;background:var(--acc3);color:var(--acc);font-size:11px;font-weight:600;padding:6px 10px;border-radius:5px;cursor:pointer">+ Adicionar foto<input type="file" accept="image/*" capture="environment" data-ptfoto style="display:none"></label></div>'
@@ -4946,6 +4954,7 @@ document.getElementById('btn-logout').addEventListener('click', () => {
       }catch(e){ say('Falha na foto','err'); }
       this.value='';
     };
+    wireFotoGrupos(box);
     wireAssinatura(ov);
     ov.querySelector('[data-enviar]').onclick=()=>enviarPT(ov,d);
   }
@@ -4954,6 +4963,7 @@ document.getElementById('btn-logout').addEventListener('click', () => {
     const box=ov.querySelector('.ckl-box'); const msg=box.querySelector('#ckl-msg');
     const fail=(t)=>{ msg.style.color='var(--r)'; msg.textContent=t; };
     if(!String(S.header.local||'').trim()) return fail('Preencha: Local de trabalho');
+    if(d.selfie && fcount('selfie:'+d.selfie.slot)<1) return fail('Falta a selfie do colaborador no local.');
     if(!S.assina||!S.assina.feito||!S.assina.dataUrl) return fail('Assine no campo de assinatura.');
     if(!S.aceite) return fail('Marque o termo de aceite para assinar.');
     const cabecalho=Object.assign({}, S.header, {
@@ -4963,6 +4973,7 @@ document.getElementById('btn-logout').addEventListener('click', () => {
     const identificacao=String(S.header.local||'').trim();
     const assin=await montarAssinatura({ tipo:'pt', identificacao, cabecalho, respostas:[], observacoes:S.obs||'' });
     const fotos=(S.ptFotos||[]).map((p,i)=>({categoria:'anexo',slot:'pt',item_id:String(i),item_label:'Anexo PT',dataUrl:p.dataUrl,largura:p.w,altura:p.h}));
+    if(d.selfie) (S.fotos['selfie:'+d.selfie.slot]||[]).forEach(p=>fotos.push({categoria:'selfie',momento:'abertura',slot:'selfie',item_label:d.selfie.label,dataUrl:p.dataUrl,largura:p.w,altura:p.h}));
     fotos.push({categoria:'assinatura',slot:'responsavel',item_label:'Assinatura do responsável',dataUrl:S.assina.dataUrl});
     const payload={ acao:'enviar', tipo:'pt', tecnico_id:tecId(), tecnico_nome:tecNome(),
       local:S.header.local||'', identificacao,
