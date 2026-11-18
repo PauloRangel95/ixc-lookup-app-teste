@@ -4590,20 +4590,49 @@ document.getElementById('btn-logout').addEventListener('click', () => {
       tecnico_id:tecId(), tecnico_nome:tecNome() } };
   }
 
-  // comprime/redimensiona a foto p/ não estourar o payload
+  // comprime/redimensiona a foto (resolução maior p/ enxergar dano) sem estourar o payload
   function compress(file, maxDim, q){
     return new Promise((res,rej)=>{
       const fr=new FileReader();
       fr.onload=()=>{ const img=new Image();
-        img.onload=()=>{ let w=img.naturalWidth||img.width, h=img.naturalHeight||img.height; const m=maxDim||1600;
+        img.onload=()=>{ let w=img.naturalWidth||img.width, h=img.naturalHeight||img.height; const m=maxDim||1920;
           if(w>m||h>m){ const s=Math.min(m/w,m/h); w=Math.round(w*s); h=Math.round(h*s); }
           const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
           cv.getContext('2d').drawImage(img,0,0,w,h);
-          res({ dataUrl:cv.toDataURL('image/jpeg', q||0.72), w, h }); };
+          res({ dataUrl:cv.toDataURL('image/jpeg', q||0.78), w, h }); };
         img.onerror=()=>rej(new Error('imagem inválida')); img.src=fr.result; };
       fr.onerror=()=>rej(new Error('falha ao ler arquivo')); fr.readAsDataURL(file);
     });
   }
+
+  // ---- Grupo de fotos (múltiplas, com "+", SEM apagar depois de tirada) ----
+  // S.fotos é um mapa gid -> [ {dataUrl,w,h}, ... ].  gid ex.: 'obrig:lateral_esq', 'prob:3', 'entrega:frente'
+  function fgrupo(gid, label, obrig, dica){
+    return '<div class="fgrupo" data-fg="'+gid+'" style="border:1px dashed var(--b2);border-radius:8px;padding:8px;margin-bottom:8px">'
+      +'<div style="font-size:11px;color:var(--tx);font-weight:600;margin-bottom:4px">'+esc(label)+(obrig?' <span style="color:var(--r)">*</span>':'')
+        +(dica?' <span style="color:var(--tx2);font-weight:400">'+esc(dica)+'</span>':'')+'</div>'
+      +'<div class="fthumbs" data-fthumbs="'+gid+'" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:5px"></div>'
+      +'<label style="display:inline-block;background:var(--acc3);color:var(--acc);font-size:11px;font-weight:600;padding:6px 10px;border-radius:5px;cursor:pointer">📷 Adicionar foto<input type="file" accept="image/*" capture="environment" data-fadd="'+gid+'" style="display:none"></label>'
+      +'</div>';
+  }
+  function fthumb(dataUrl, n){
+    return '<div style="position:relative;width:62px;height:62px;border-radius:6px;overflow:hidden;border:1px solid var(--b2)">'
+      +'<img src="'+dataUrl+'" style="width:100%;height:100%;object-fit:cover">'
+      +'<span style="position:absolute;top:1px;right:2px;font-size:9px;color:#fff;background:rgba(0,0,0,.55);border-radius:3px;padding:0 3px">🔒'+n+'</span></div>';
+  }
+  function wireFotoGrupos(box){
+    box.querySelectorAll('[data-fadd]').forEach(inp=>inp.onchange=async function(){
+      const f=this.files&&this.files[0]; if(!f) return; const gid=this.getAttribute('data-fadd');
+      this.value=''; // nunca deixa "limpar": a foto entra e não sai
+      try{
+        const r=await compress(f);
+        (S.fotos[gid]||(S.fotos[gid]=[])).push(r);
+        const wrap=box.querySelector('[data-fthumbs="'+CSS.escape(gid)+'"]');
+        if(wrap) wrap.insertAdjacentHTML('beforeend', fthumb(r.dataUrl, S.fotos[gid].length));
+      }catch(e){ say('Falha na foto','err'); }
+    });
+  }
+  function fcount(gid){ return (S.fotos[gid]||[]).length; }
 
   // ---- Overlay base ------------------------------------------------------
   function overlay(inner, maxw){
@@ -4663,6 +4692,13 @@ document.getElementById('btn-logout').addEventListener('click', () => {
   // ---- Finalizar (fim do dia) --------------------------------------------
   function abrirFinalizar(row){
     if(!row) return; const d=CKL[row.tipo]||{};
+    S={ fotos:{} };
+    const fotosEntrega = (row.tipo==='veiculo' && d.fotosObrig) ? (
+      '<div style="margin-top:12px;border-top:1px solid var(--b);padding-top:10px"><div style="font-weight:700;font-size:13px;color:var(--tx);margin-bottom:3px">📷 Fotos de entrega <span style="color:var(--r)">*</span></div>'
+      +'<div style="font-size:11px;color:var(--tx2);margin-bottom:8px">Fotografe o veículo na devolução — prova de que voltou como saiu de manhã. As mesmas 5 faces (pode tirar mais de uma; não dá pra apagar).</div>'
+      + d.fotosObrig.map(f=> fgrupo('entrega:'+f.slot, f.label, true)).join('')
+      +'</div>'
+    ) : '';
     const campos = (row.tipo==='veiculo')
       ? '<label style="display:block;font-size:12px;color:var(--tx);font-weight:600;margin-bottom:2px">KM final <span style="color:var(--r)">*</span></label>'
         +'<input id="fin-km" type="number" inputmode="numeric" style="width:100%;padding:9px;border:1px solid var(--b2);border-radius:6px;background:var(--bg);color:var(--tx);font-size:14px">'
@@ -4673,29 +4709,35 @@ document.getElementById('btn-logout').addEventListener('click', () => {
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><span style="font-size:22px">'+(d.icone||'📋')+'</span><h3 style="font-family:var(--font-head);font-size:16px;color:var(--acc);flex:1">Finalizar — '+esc(d.titulo||row.tipo)+'</h3><button class="btn-sm btn-gray" data-x>✕</button></div>'
       +'<div style="font-size:11px;color:var(--tx2);margin-bottom:10px">'+(row.identificacao?('Identificação: <strong>'+esc(row.identificacao)+'</strong> · '):'')+'Aberto hoje. Informe o fechamento do dia.</div>'
       + campos
+      + fotosEntrega
       +'<label style="display:block;font-size:12px;color:var(--tx);font-weight:600;margin:10px 0 2px">Observações finais</label>'
       +'<textarea id="fin-obs" rows="2" style="width:100%;padding:8px;border:1px solid var(--b2);border-radius:6px;background:var(--bg);color:var(--tx);font-size:12px;font-family:inherit" placeholder="opcional"></textarea>'
       +'<div id="fin-msg" style="font-size:11px;color:var(--r);min-height:14px;margin:8px 0 4px"></div>'
       +'<div style="display:flex;gap:8px"><button class="btn-sm btn-gray" data-x2 style="flex:1">Cancelar</button><button class="btn-sm btn-green" data-ok style="flex:2">✓ Finalizar</button></div>', 420);
     ov.querySelector('[data-x]').onclick=()=>ov.remove();
     ov.querySelector('[data-x2]').onclick=()=>ov.remove();
+    wireFotoGrupos(ov.querySelector('.ckl-box'));
     ov.querySelector('[data-ok]').onclick=async function(){
-      const msg=ov.querySelector('#fin-msg');
+      const msg=ov.querySelector('#fin-msg'); msg.style.color='var(--r)';
       const payload={ acao:'finalizar', id:row.id, observacoes:(ov.querySelector('#fin-obs').value||'') };
-      if(row.tipo==='veiculo'){ const km=ov.querySelector('#fin-km').value; if(!String(km).trim()){ msg.textContent='Informe o KM final'; return; } payload.km_final=km; }
-      else { const dt=ov.querySelector('#fin-data').value; if(!dt){ msg.textContent='Informe a data final'; return; } payload.data_final=dt; payload.hora_final=ov.querySelector('#fin-hora').value||''; }
-      this.disabled=true; const o=this.textContent; this.textContent='⏳...';
+      if(row.tipo==='veiculo'){
+        const km=ov.querySelector('#fin-km').value; if(!String(km).trim()){ msg.textContent='Informe o KM final'; return; } payload.km_final=km;
+        for(const f of (d.fotosObrig||[])){ if(fcount('entrega:'+f.slot)<1){ msg.textContent='Falta a foto de entrega: '+f.label; return; } }
+        const fotos=[]; (d.fotosObrig||[]).forEach(f=>{ (S.fotos['entrega:'+f.slot]||[]).forEach(p=>fotos.push({categoria:'obrigatoria',momento:'entrega',slot:f.slot,item_label:f.label,dataUrl:p.dataUrl,largura:p.w,altura:p.h})); });
+        payload.fotos=fotos;
+      } else { const dt=ov.querySelector('#fin-data').value; if(!dt){ msg.textContent='Informe a data final'; return; } payload.data_final=dt; payload.hora_final=ov.querySelector('#fin-hora').value||''; }
+      this.disabled=true; const o=this.textContent; this.textContent='⏳...'; msg.style.color='var(--tx2)'; msg.textContent='Enviando'+(payload.fotos?' '+payload.fotos.length+' foto(s)':'')+'...';
       try{ const r=await fetch(WEBHOOK_CHECKLIST,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(x=>x.json());
         if(r&&r.ok){ say('Checklist finalizado ✓','ok'); ov.remove(); }
-        else { msg.textContent='Erro: '+((r&&r.erro)||'falhou'); this.disabled=false; this.textContent=o; }
-      }catch(e){ msg.textContent='Falha de rede: '+e.message; this.disabled=false; this.textContent=o; }
+        else { msg.style.color='var(--r)'; msg.textContent='Erro: '+((r&&r.erro)||'falhou'); this.disabled=false; this.textContent=o; }
+      }catch(e){ msg.style.color='var(--r)'; msg.textContent='Falha de rede: '+e.message; this.disabled=false; this.textContent=o; }
     };
   }
 
   // ---- Form por tipo -----------------------------------------------------
   function abrirForm(tipo){
     const d=CKL[tipo]; if(!d) return;
-    S={ tipo, header:{}, resp:{}, probObs:{}, fotosObrig:{}, fotosProb:{}, pt:{atividade:[],maodeobra:[],perigos:[],epis:[],medidas:[],simnao:{}}, descricao:'', obs:'', assina:{feito:false,dataUrl:null}, aceite:false };
+    S={ tipo, header:{}, resp:{}, probObs:{}, fotos:{}, pt:{atividade:[],maodeobra:[],perigos:[],epis:[],medidas:[],simnao:{}}, descricao:'', obs:'', assina:{feito:false,dataUrl:null}, aceite:false };
     const ov = d.especial ? renderPT(d) : renderPadrao(tipo,d);
     document.body.appendChild(ov);
   }
@@ -4711,16 +4753,9 @@ document.getElementById('btn-logout').addEventListener('click', () => {
     const hdr = d.header.map(campoInput).join('');
     const fotosObrig = d.fotosObrig ? (
       '<div style="margin-top:14px"><div style="font-weight:700;font-size:13px;color:var(--tx);margin-bottom:4px">📷 Fotos obrigatórias <span style="color:var(--r)">*</span></div>'
-      +'<div style="font-size:11px;color:var(--tx2);margin-bottom:8px">Registre as 5 faces do veículo.</div>'
-      +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'
-      + d.fotosObrig.map(f=>(
-          '<div class="ckl-slot" data-slot="'+f.slot+'" style="border:1px dashed var(--b2);border-radius:8px;padding:8px;text-align:center">'
-          +'<div style="font-size:11px;color:var(--tx);font-weight:600;margin-bottom:5px">'+esc(f.label)+'</div>'
-          +'<div class="ckl-prev" data-prev="'+f.slot+'" style="min-height:62px;display:flex;align-items:center;justify-content:center;background:var(--bg);border-radius:6px;margin-bottom:5px;overflow:hidden"><span style="font-size:22px;opacity:.4">📷</span></div>'
-          +'<label style="display:block;background:var(--acc3);color:var(--acc);font-size:11px;font-weight:600;padding:5px;border-radius:5px;cursor:pointer">Tirar foto<input type="file" accept="image/*" capture="environment" data-fobrig="'+f.slot+'" style="display:none"></label>'
-          +'</div>'
-        )).join('')
-      +'</div></div>'
+      +'<div style="font-size:11px;color:var(--tx2);margin-bottom:8px">Registre as 5 faces. Pode tirar <strong>mais de uma por face</strong> (carro grande, aproxime pra pegar o detalhe). A foto tirada <strong>não pode ser apagada</strong>.</div>'
+      + d.fotosObrig.map(f=> fgrupo('obrig:'+f.slot, f.label, true, (f.slot==='lateral_esq'||f.slot==='lateral_dir')?'(use o "+" p/ frente e traseira da lateral)':'')).join('')
+      +'</div>'
     ) : '';
 
     const itens = d.itens.map((q,i)=>{
@@ -4731,10 +4766,9 @@ document.getElementById('btn-logout').addEventListener('click', () => {
           +optBtn(id,'sim','Sim','var(--g)')+optBtn(id,'nao','Não','var(--r)')+optBtn(id,'na','N/A','var(--tx3)')
         +'</div>'
         +'<div class="ckl-prob" data-prob="'+id+'" style="display:none;margin-top:8px;background:var(--r2);border:1px solid var(--r3);border-radius:7px;padding:9px">'
-          +'<div style="font-size:11px;color:var(--r);font-weight:700;margin-bottom:6px">⚠ Problema identificado — foto obrigatória</div>'
-          +'<div class="ckl-prev" data-probprev="'+id+'" style="min-height:54px;display:none;align-items:center;justify-content:center;background:var(--bg);border-radius:6px;margin-bottom:6px;overflow:hidden"></div>'
-          +'<label style="display:inline-block;background:var(--r3);color:#fff;font-size:11px;font-weight:600;padding:6px 10px;border-radius:5px;cursor:pointer">📷 Registrar o problema<input type="file" accept="image/*" capture="environment" data-fprob="'+id+'" style="display:none"></label>'
-          +'<input data-probobs="'+id+'" type="text" placeholder="descreva o problema (opcional)" style="width:100%;margin-top:7px;padding:7px;border:1px solid var(--b2);border-radius:6px;background:var(--bg);color:var(--tx);font-size:12px">'
+          +'<div style="font-size:11px;color:var(--r);font-weight:700;margin-bottom:6px">⚠ Problema identificado — foto obrigatória (pode anexar várias com o "+")</div>'
+          + fgrupo('prob:'+id, 'Fotos do problema', true)
+          +'<input data-probobs="'+id+'" type="text" placeholder="descreva o problema (opcional)" style="width:100%;margin-top:3px;padding:7px;border:1px solid var(--b2);border-radius:6px;background:var(--bg);color:var(--tx);font-size:12px">'
         +'</div>'
       +'</div>';
     }).join('');
@@ -4798,20 +4832,9 @@ document.getElementById('btn-logout').addEventListener('click', () => {
       this.style.background=this.getAttribute('data-cor'); this.style.color='#001018'; this.style.borderColor=this.getAttribute('data-cor');
       const prob=box.querySelector('[data-prob="'+id+'"]');
       if(prob) prob.style.display = (v==='nao')?'block':'none';
-      if(v!=='nao'){ delete S.fotosProb[id]; const pv=box.querySelector('[data-probprev="'+id+'"]'); if(pv){pv.style.display='none';pv.innerHTML='';} }
+      if(v!=='nao'){ delete S.fotos['prob:'+id]; const tw=box.querySelector('[data-fthumbs="prob:'+id+'"]'); if(tw) tw.innerHTML=''; }
     });
-    // fotos obrigatórias
-    box.querySelectorAll('[data-fobrig]').forEach(inp=>inp.onchange=async function(){
-      const f=this.files&&this.files[0]; if(!f) return; const slot=this.getAttribute('data-fobrig');
-      try{ const r=await compress(f); S.fotosObrig[slot]=r; setPrev(box,'[data-prev="'+slot+'"]',r.dataUrl); }catch(e){ say('Falha na foto','err'); }
-      this.value='';
-    });
-    // foto do problema
-    box.querySelectorAll('[data-fprob]').forEach(inp=>inp.onchange=async function(){
-      const f=this.files&&this.files[0]; if(!f) return; const id=this.getAttribute('data-fprob');
-      try{ const r=await compress(f); S.fotosProb[id]=r; setPrev(box,'[data-probprev="'+id+'"]',r.dataUrl); }catch(e){ say('Falha na foto','err'); }
-      this.value='';
-    });
+    wireFotoGrupos(box);
     box.querySelectorAll('[data-probobs]').forEach(inp=>inp.oninput=function(){ S.probObs[this.getAttribute('data-probobs')]=this.value; });
     wireAssinatura(ov);
     // enviar
@@ -4826,10 +4849,10 @@ document.getElementById('btn-logout').addEventListener('click', () => {
     if(identCampo && !String(S.header[identCampo]||'').trim()) return fail('Preencha: '+(d.header.find(h=>h.req).label));
     // todos itens respondidos
     for(let i=1;i<=d.itens.length;i++){ if(!S.resp[i]) return fail('Responda o item '+i+' ('+d.itens[i-1].slice(0,40)+'…)'); }
-    // fotos obrigatórias
-    if(d.fotosObrig){ for(const f of d.fotosObrig){ if(!S.fotosObrig[f.slot]) return fail('Falta a foto obrigatória: '+f.label); } }
-    // foto p/ cada "não"
-    for(let i=1;i<=d.itens.length;i++){ if(S.resp[i]==='nao' && !S.fotosProb[i]) return fail('Item '+i+' marcado "Não": registre a foto do problema.'); }
+    // fotos obrigatórias (>=1 por face)
+    if(d.fotosObrig){ for(const f of d.fotosObrig){ if(fcount('obrig:'+f.slot)<1) return fail('Falta a foto obrigatória: '+f.label); } }
+    // >=1 foto p/ cada "não"
+    for(let i=1;i<=d.itens.length;i++){ if(S.resp[i]==='nao' && fcount('prob:'+i)<1) return fail('Item '+i+' marcado "Não": registre a foto do problema.'); }
     // assinatura + aceite
     if(!S.assina||!S.assina.feito||!S.assina.dataUrl) return fail('Assine no campo de assinatura.');
     if(!S.aceite) return fail('Marque o termo de aceite para assinar.');
@@ -4838,8 +4861,8 @@ document.getElementById('btn-logout').addEventListener('click', () => {
     const identificacao=String(S.header[d.ident]||'').trim();
     const assin=await montarAssinatura({ tipo, identificacao, cabecalho:S.header, respostas, observacoes:S.obs||'' });
     const fotos=[];
-    if(d.fotosObrig) d.fotosObrig.forEach(f=>{ const p=S.fotosObrig[f.slot]; if(p) fotos.push({categoria:'obrigatoria',slot:f.slot,item_label:f.label,dataUrl:p.dataUrl,largura:p.w,altura:p.h}); });
-    d.itens.forEach((q,i)=>{ const id=i+1; const p=S.fotosProb[id]; if(p) fotos.push({categoria:'problema',slot:'problema',item_id:String(id),item_label:q,dataUrl:p.dataUrl,largura:p.w,altura:p.h}); });
+    if(d.fotosObrig) d.fotosObrig.forEach(f=>{ (S.fotos['obrig:'+f.slot]||[]).forEach(p=>fotos.push({categoria:'obrigatoria',momento:'abertura',slot:f.slot,item_label:f.label,dataUrl:p.dataUrl,largura:p.w,altura:p.h})); });
+    d.itens.forEach((q,i)=>{ const id=i+1; (S.fotos['prob:'+id]||[]).forEach(p=>fotos.push({categoria:'problema',slot:'problema',item_id:String(id),item_label:q,dataUrl:p.dataUrl,largura:p.w,altura:p.h})); });
     fotos.push({categoria:'assinatura',slot:'responsavel',item_label:'Assinatura do responsável',dataUrl:S.assina.dataUrl});
 
     const payload={ acao:'enviar', tipo, tecnico_id:tecId(), tecnico_nome:tecNome(),

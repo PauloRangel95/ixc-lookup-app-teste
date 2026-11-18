@@ -57,6 +57,30 @@ function decodeDataUrl(dataUrl){
 }
 function errInfo(e){ const c=e.httpCode||e.statusCode||(e.response&&e.response.statusCode)||''; let d=''; try{ const b=e.response&&e.response.body; if(b) d=typeof b==='string'?b:JSON.stringify(b);}catch(_){} return 'HTTP '+c+' '+(e.message||'')+(d?(' :: '+String(d).slice(0,500)):''); }
 
+// sobe cada foto no Storage e grava 1 linha por foto (com momento abertura/entrega).
+async function processarFotos(fotos, meta){
+  let ok=0; const falhas=[]; const arr=Array.isArray(fotos)?fotos:[];
+  for(let i=0;i<arr.length;i++){
+    const ft=arr[i]||{}; const dec=decodeDataUrl(ft.dataUrl);
+    if(!dec){ falhas.push('foto '+i+': dataUrl inválida'); continue; }
+    const momento = ft.momento || meta.momentoPadrao || 'abertura';
+    const nome = [slug(meta.tipo), slug(ft.categoria||'foto'), slug(momento), slug(ft.slot||ft.item_id||i)].join('_')+'_'+meta.checklist_id+'_'+i+'.'+dec.ext;
+    const path = [meta.tipo, slug(meta.identificacao||'sem_id'), meta.data_ref, nome].join('/');
+    let up=null;
+    try { up = await storagePut.call(this, path, dec.buffer, dec.contentType); }
+    catch(e){ falhas.push('foto '+i+' storage: '+errInfo(e)); up=null; }
+    const fRow = { checklist_id:meta.checklist_id, tipo:meta.tipo, identificacao:meta.identificacao||null, data_ref:meta.data_ref,
+      categoria: ft.categoria||'obrigatoria', momento, slot: ft.slot||null,
+      item_id: ft.item_id!=null?String(ft.item_id):null, item_label: ft.item_label||null,
+      url: up?up.url:null, storage_path: up?up.storage_path:null,
+      foto_base64: (!up && FALLBACK_BASE64)?ft.dataUrl:null,
+      tecnico_id: meta.tecnico_id||null, tecnico_nome: meta.tecnico_nome||null };
+    try { await supaInsert.call(this,'cks_pwa_checklist_fotos', fRow, false); ok++; }
+    catch(e){ falhas.push('foto '+i+' insert: '+errInfo(e)); }
+  }
+  return { ok, falhas };
+}
+
 const body = ($input.first().json.body) || $input.first().json || {};
 const acao = String(body.acao||'enviar').trim();
 
@@ -77,7 +101,7 @@ try {
   if (acao === 'obter'){
     const id=String(body.id||'').trim(); if(!id) return [{json:{ok:false,erro:'id'}}];
     const rows = await supaSelect.call(this,'cks_pwa_checklists','id=eq.'+id+'&limit=1');
-    const fotos= await supaSelect.call(this,'cks_pwa_checklist_fotos','checklist_id=eq.'+id+'&order=id.asc&select=id,categoria,slot,item_id,item_label,url,storage_path');
+    const fotos= await supaSelect.call(this,'cks_pwa_checklist_fotos','checklist_id=eq.'+id+'&order=id.asc&select=id,categoria,momento,slot,item_id,item_label,url,storage_path');
     return [{ json:{ ok:true, checklist:(rows&&rows[0])||null, fotos:fotos||[] } }];
   }
   if (acao === 'comparar'){
@@ -91,7 +115,7 @@ try {
   // ───────────── FINALIZAR (fim do dia: KM final / data final) ─────────────
   if (acao === 'finalizar'){
     const id=String(body.id||'').trim(); if(!id) return [{ json:{ ok:false, erro:'id' } }];
-    const rowsNow = await supaSelect.call(this,'cks_pwa_checklists','id=eq.'+id+'&limit=1&select=id,cabecalho,observacoes,tipo,status');
+    const rowsNow = await supaSelect.call(this,'cks_pwa_checklists','id=eq.'+id+'&limit=1&select=id,cabecalho,observacoes,tipo,status,identificacao,data_ref,tecnico_id,tecnico_nome');
     const atual = rowsNow&&rowsNow[0]; if(!atual) return [{ json:{ ok:false, erro:'checklist não encontrado' } }];
     const patch = { status:'finalizado', finalizado_em: nowSP() };
     const kmf = num(body.km_final); if(kmf!=null) patch.km_final = kmf;
@@ -103,7 +127,13 @@ try {
     if(body.observacoes!=null && String(body.observacoes).trim())
       patch.observacoes = [atual.observacoes||'', String(body.observacoes).trim()].filter(Boolean).join(' | ');
     const upd = await supaUpdate.call(this,'cks_pwa_checklists','id=eq.'+id, patch);
-    return [{ json:{ ok:true, id, checklist:(Array.isArray(upd)?upd[0]:upd) } }];
+    // fotos de ENTREGA (fim do dia) — prova de que o carro voltou como saiu
+    let fr={ok:0,falhas:[]};
+    if(Array.isArray(body.fotos) && body.fotos.length){
+      fr = await processarFotos.call(this, body.fotos, { checklist_id:id, tipo:atual.tipo, identificacao:atual.identificacao,
+        data_ref:atual.data_ref, tecnico_id:atual.tecnico_id, tecnico_nome:atual.tecnico_nome, momentoPadrao:'entrega' });
+    }
+    return [{ json:{ ok:true, id, fotos_gravadas:fr.ok, falhas:(fr.falhas.length?fr.falhas:undefined), checklist:(Array.isArray(upd)?upd[0]:upd) } }];
   }
 
   // ───────────────────────── ESCRITA (enviar) ─────────────────────────
@@ -151,32 +181,13 @@ try {
     const id = checklist && checklist.id;
     if(!id) return [{ json:{ ok:false, erro:'falha ao gravar checklist', resp:ins } }];
 
-    // fotos
+    // fotos (abertura)
     const fotos = Array.isArray(body.fotos)?body.fotos:[];
-    let okFotos=0, falhas=[];
-    for(let i=0;i<fotos.length;i++){
-      const ft=fotos[i]||{};
-      const dec=decodeDataUrl(ft.dataUrl);
-      if(!dec){ falhas.push('foto '+i+': dataUrl inválida'); continue; }
-      const nome = [slug(tipo), slug(ft.categoria||'foto'), slug(ft.slot||ft.item_id||i)].join('_')+'_'+id+'_'+i+'.'+dec.ext;
-      const path = [tipo, slug(body.identificacao||'sem_id'), data_ref, nome].join('/');
-      let up=null;
-      try { up = await storagePut.call(this, path, dec.buffer, dec.contentType); }
-      catch(e){ falhas.push('foto '+i+' storage: '+errInfo(e)); up=null; }
-      const fRow = {
-        checklist_id:id, tipo, identificacao:body.identificacao||null, data_ref,
-        categoria: ft.categoria||'obrigatoria', slot: ft.slot||null,
-        item_id: ft.item_id!=null?String(ft.item_id):null, item_label: ft.item_label||null,
-        url: up?up.url:null, storage_path: up?up.storage_path:null,
-        foto_base64: (!up && FALLBACK_BASE64)?ft.dataUrl:null,
-        tecnico_id: linha.tecnico_id, tecnico_nome: linha.tecnico_nome
-      };
-      try { await supaInsert.call(this,'cks_pwa_checklist_fotos', fRow, false); okFotos++; }
-      catch(e){ falhas.push('foto '+i+' insert: '+errInfo(e)); }
-    }
+    const r = await processarFotos.call(this, fotos, { checklist_id:id, tipo, identificacao:body.identificacao,
+      data_ref, tecnico_id:linha.tecnico_id, tecnico_nome:linha.tecnico_nome, momentoPadrao:'abertura' });
     return [{ json:{ ok:true, id, tipo, data_ref, status:statusCiclo, tem_problema:linha.tem_problema,
-      qtd_problemas:linha.qtd_problemas, fotos_gravadas:okFotos, fotos_enviadas:fotos.length,
-      falhas: falhas.length?falhas:undefined } }];
+      qtd_problemas:linha.qtd_problemas, fotos_gravadas:r.ok, fotos_enviadas:fotos.length,
+      falhas: r.falhas.length?r.falhas:undefined } }];
   }
 
   return [{ json:{ ok:false, erro:'ação não suportada: '+acao } }];

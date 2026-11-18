@@ -71,7 +71,8 @@ create table if not exists public.cks_pwa_checklist_fotos (
   tipo            text not null,                 -- cópia p/ query direta (veiculo...)
   identificacao   text,                          -- PLACA/TAG (cópia p/ comparação)
   data_ref        date not null,                 -- cópia p/ comparação dia-a-dia
-  categoria       text not null,                 -- 'obrigatoria' | 'problema'
+  categoria       text not null,                 -- 'obrigatoria' | 'problema' | 'assinatura' | 'anexo'
+  momento         text default 'abertura',       -- 'abertura' (recebimento) | 'entrega' (fim do dia)
   slot            text,                          -- obrigatória veículo: lateral_esq|lateral_dir|frente|traseira|interna
                                                  -- problema: 'problema'
   item_id         text,                          -- item que gerou o problema (ex.: '3')
@@ -93,24 +94,29 @@ create index if not exists idx_cks_fotos_veiculo_slot_data
   on public.cks_pwa_checklist_fotos (identificacao, slot, data_ref desc)
   where tipo = 'veiculo' and categoria = 'obrigatoria';
 
+-- MIGRAÇÃO p/ bases já criadas (idempotente — rode de novo sem medo):
+alter table public.cks_pwa_checklist_fotos add column if not exists momento text default 'abertura';
+
 -- ---------- 3) VIEW de apoio ao Hermes ---------------------------------------
--- Para cada (placa, slot) traz a foto de hoje e a anterior, lado a lado,
--- facilitando a comparação de danos novos no veículo.
+-- Para cada (placa, slot) traz a foto de hoje e a anterior, lado a lado.
+-- Usa só fotos de ABERTURA (recebimento) e 1 foto representativa por slot/dia,
+-- pra a comparação dia-a-dia não misturar várias fotos do mesmo lado nem as de entrega.
 create or replace view public.v_cks_pwa_veiculo_fotos_comparar as
+with base as (
+  select distinct on (f.identificacao, f.slot, f.data_ref)
+    f.identificacao as placa, f.slot, f.data_ref, f.url, f.storage_path, f.checklist_id, f.tecnico_nome
+  from public.cks_pwa_checklist_fotos f
+  where f.tipo = 'veiculo' and f.categoria = 'obrigatoria'
+    and (f.momento is null or f.momento = 'abertura') and f.slot is not null
+  order by f.identificacao, f.slot, f.data_ref, f.id
+)
 select
-  f.identificacao            as placa,
-  f.slot,
-  f.data_ref,
-  f.url,
-  f.storage_path,
-  f.checklist_id,
-  f.tecnico_nome,
-  lag(f.url)      over w     as url_anterior,
-  lag(f.data_ref) over w     as data_ref_anterior,
-  lag(f.checklist_id) over w as checklist_id_anterior
-from public.cks_pwa_checklist_fotos f
-where f.tipo = 'veiculo' and f.categoria = 'obrigatoria' and f.slot is not null
-window w as (partition by f.identificacao, f.slot order by f.data_ref, f.id);
+  placa, slot, data_ref, url, storage_path, checklist_id, tecnico_nome,
+  lag(url)          over w as url_anterior,
+  lag(data_ref)     over w as data_ref_anterior,
+  lag(checklist_id) over w as checklist_id_anterior
+from base
+window w as (partition by placa, slot order by data_ref);
 
 -- ---------- 4) PERMISSÕES (PostgREST) ----------------------------------------
 -- Sem isso: "permission denied" (42501). Mesmo padrão das outras tabelas.
