@@ -126,6 +126,14 @@ let dadosAtual   = null; // guarda dados do contrato atual
 // v1.7.3 — sessão expira via expira_em (definido em auth.js como 4h)
 async function init() {
   const sessao = await Auth.getSessao();
+  // v1.13.0 — migração: sessão antiga (sem JWT assinado) → força novo login uma única vez
+  if (sessao && !sessao.sessao) {
+    await Auth.clearSessao();
+    historicoMem = [];
+    mostrarLogin();
+    setTimeout(() => toast('Atualização de segurança: faça login novamente.', 'err'), 300);
+    return;
+  }
   if (sessao) {
     // Verificar expiração usando expira_em (timestamp ms)
     const expirado = !sessao.expira_em || sessao.expira_em <= Date.now();
@@ -4330,13 +4338,27 @@ function atualizarBannerAviso(restanteMs) {
 
 if (elBtnEstender) {
   elBtnEstender.addEventListener('click', async () => {
-    const nova = await Auth.estenderSessao(ESTENDER_MIN);
+    // v1.13.0 — renova a sessão assinada no servidor (não só o relógio local)
+    elBtnEstender.disabled = true;
+    let nova = null;
+    try { nova = await Auth.renovarSessao(); } finally { elBtnEstender.disabled = false; }
     if (nova) {
       sessaoAtual = nova;
       avisoMostrado = false;
       if (elAviso) elAviso.style.display = 'none';
       atualizarTempoSessao();
-      toast(`✓ Sessão estendida por +${ESTENDER_MIN}min`,'ok');
+      toast('✓ Sessão renovada','ok');
+    } else {
+      pararTimerSessao();
+      toast('Sessão vencida. Faça login novamente.','err');
+      setTimeout(() => {
+        Auth.clearSessao().then(() => {
+          historicoMem = [];
+          sessaoAtual = null; dadosAtual = null;
+          if (elAviso) elAviso.style.display = 'none';
+          mostrarLogin();
+        });
+      }, 1500);
     }
   });
 }

@@ -1,6 +1,12 @@
 (function() {
 const WEBHOOK_LOGIN = 'https://carajasnet-n8n.bwadmr.easypanel.host/webhook/ixc-login';
+const WEBHOOK_RENOVAR = 'https://carajasnet-n8n.bwadmr.easypanel.host/webhook/ixc-sessao-renovar';
 const SESSAO_HORAS  = 4; // 4h por sessão (almoço-12h / saída-18h)
+
+// v1.13.0 — mantém o cache do injetor central (sessao-fetch.js) em sincronia
+function syncJwtCache(jwt) {
+  try { if (window.IxcSessaoFetch) window.IxcSessaoFetch.definirJwt(jwt || null); } catch (e) {}
+}
 
 async function getSessao() {
   return new Promise(resolve => {
@@ -9,6 +15,7 @@ async function getSessao() {
 }
 
 async function setSessao(dados) {
+  syncJwtCache(dados && dados.sessao);
   return new Promise(resolve => {
     chrome.storage.local.set({ ixc_sessao: dados }, resolve);
   });
@@ -17,6 +24,7 @@ async function setSessao(dados) {
 // v1.7 — limpeza total ao deslogar (não deixa rastro do colaborador)
 // Mantém só configurações de UI: tema, faixas de sinal, sessão OLT (texto puro por escolha)
 async function clearSessao() {
+  syncJwtCache(null);
   return new Promise(resolve => {
     chrome.storage.local.get(null, all => {
       const PRESERVAR = ['ixc_tema', 'ixc_faixas_olt', 'olt_sessao'];
@@ -66,8 +74,11 @@ async function fazerLogin(login, senha) {
     id_grupo:      data.id_grupo ?? data.grupo_id ?? data.id_grupo_usuario ?? null,
     token:         data.token,
     token_proprio: data.token_proprio,
+    // v1.13.0 — sessão assinada pelo servidor (JWT, 4h) enviada em toda chamada ao n8n
+    sessao:           data.sessao || null,
+    sessao_expira_em: Number(data.sessao_expira_em) || null,
     login_em:      new Date(agora).toISOString(),
-    expira_em:     agora + SESSAO_HORAS * 60 * 60 * 1000
+    expira_em:     Number(data.sessao_expira_em) || (agora + SESSAO_HORAS * 60 * 60 * 1000)
   };
   await setSessao(sessao);
   return sessao;
@@ -82,13 +93,47 @@ async function estenderSessao(minutos) {
   return s;
 }
 
+// v1.13.0 — renova a sessão assinada no servidor (permitido até 12h após o login).
+// Retorna a sessão atualizada ou null em caso de falha (sessão vencida/inválida/sem rede).
+async function renovarSessao() {
+  const s = await getSessao();
+  if (!s || !s.sessao) return null;
+  let data;
+  try {
+    const res = await fetch(WEBHOOK_RENOVAR, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessao: s.sessao })
+    });
+    if (!res.ok) return null;
+    data = await res.json();
+    if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) {} }
+  } catch (e) {
+    return null;
+  }
+  if (!data || !data.ok || !data.sessao) return null;
+  const exp = Number(data.sessao_expira_em) || (Date.now() + SESSAO_HORAS * 60 * 60 * 1000);
+  s.sessao = data.sessao;
+  s.sessao_expira_em = exp;
+  s.expira_em = exp;
+  await setSessao(s);
+  return s;
+}
+
+// v1.13.0 — JWT da sessão atual (ou null). Use em qualquer chamada nova ao n8n
+// caso não passe pelo injetor central (sessao-fetch.js).
+async function sessaoJwt() {
+  const s = await getSessao();
+  return (s && s.sessao) || null;
+}
+
 function tempoRestante(sessao) {
   if (!sessao || !sessao.expira_em) return -1;
   return sessao.expira_em - Date.now();
 }
 
 window.Auth = {
-  getSessao, setSessao, clearSessao, fazerLogin, estenderSessao, tempoRestante,
-  SESSAO_HORAS
+  getSessao, setSessao, clearSessao, fazerLogin, estenderSessao, renovarSessao, sessaoJwt,
+  tempoRestante, SESSAO_HORAS
 };
 })();

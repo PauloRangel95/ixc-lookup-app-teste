@@ -1059,7 +1059,7 @@ body::before{
 <!-- Banner de aviso de expiração de sessão -->
 <div id="sessao-aviso" style="display:none">
   <span id="sessao-aviso-msg">⏰ Sua sessão expira em <strong id="sessao-aviso-min">5</strong> min</span>
-  <button class="btn-sm btn-blue" id="btn-estender">Estender +30min</button>
+  <button class="btn-sm btn-blue" id="btn-estender" title="Renova a sessão no servidor">Renovar sessão</button>
   <button class="btn-sm btn-gray" id="btn-aviso-fechar">×</button>
 </div>
 
@@ -1289,6 +1289,7 @@ body::before{
 </div>
 
 <script src="html2canvas.min.js"></script>
+<script src="sessao-fetch.js"></script>
 <script src="chrome-shim.js"></script>
 <script src="auth.js"></script>
 <script src="logger.js"></script>
