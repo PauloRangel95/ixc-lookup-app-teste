@@ -230,7 +230,7 @@ function setState(s) {
 elBtnLogin.addEventListener('click', async () => {
   const user = document.getElementById('login-user').value.trim();
   const pass = document.getElementById('login-pass').value;
-  if (!user || !pass) { elLoginErr.textContent='Preencha usuário e senha.'; elLoginErr.style.display=''; return; }
+  if (!user || !pass) { elLoginErr.textContent='Preencha usuário e senha.'; elLoginErr.style.display='block'; return; }
   elBtnLogin.disabled = true; elBtnLogin.textContent = 'Entrando...';
   elLoginErr.style.display = 'none';
   try {
@@ -245,7 +245,7 @@ elBtnLogin.addEventListener('click', async () => {
         document.getElementById('olt-config-modal').style.display='flex';
       }, 800);
     }
-  } catch(e) { elLoginErr.textContent = e.message||'Erro ao fazer login.'; elLoginErr.style.display=''; }
+  } catch(e) { elLoginErr.textContent = e.message||'Erro ao fazer login.'; elLoginErr.style.display='block'; }
   finally { elBtnLogin.disabled=false; elBtnLogin.textContent='Entrar'; }
 });
 document.getElementById('login-pass').addEventListener('keydown', e => { if(e.key==='Enter') elBtnLogin.click(); });
@@ -671,21 +671,34 @@ document.getElementById('btn-tema').addEventListener('click', async () => {
   document.getElementById('btn-tema').textContent = novo==='claro'?'🌙':'☀';
   await new Promise(r=>chrome.storage.local.set({tema:novo},r));
 });
+// v1.13.1 — traduz falhas da OLT Cloud em mensagem clara
+function oltMsgErro(status, data, netErr) {
+  if (netErr) return 'Sem conexão com a OLT Cloud. Verifique a internet e tente de novo.';
+  const txt = JSON.stringify(data || {}).toLowerCase();
+  if (status === 401 && data && data.sessao_invalida) return 'Seu login no app venceu. Saia e entre de novo.';
+  if (/timeout|econn|enotfound|eai_again|socket hang|bad gateway|service unavailable/.test(txt) || status >= 500)
+    return 'A OLT Cloud não está respondendo agora (servidor fora do ar). Tente mais tarde.';
+  if (status === 400 || status === 401 || status === 403 || /no active account|credenciais|invalid|incorret|unauthorized/.test(txt))
+    return 'E-mail ou senha da OLT Cloud incorretos.';
+  return 'A OLT Cloud não aceitou o login (código ' + (status || '?') + '). Confira e-mail e senha.';
+}
 document.getElementById('olt-config-save').addEventListener('click', async () => {
   const user = document.getElementById('olt-user').value.trim();
   const pass = document.getElementById('olt-pass').value;
   const erro = document.getElementById('olt-config-erro');
-  if (!user||!pass) { erro.textContent='Preencha e-mail e senha.'; erro.style.display=''; return; }
+  if (!user||!pass) { erro.textContent='Preencha e-mail e senha.'; erro.style.display='block'; return; }
   erro.style.display='none';
   document.getElementById('olt-config-save').textContent='Verificando...';
   try {
-    const res = await fetch('https://carajas.oltcloud.co/api/token', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({username:user,password:pass})
-    });
-    if (!res.ok) throw new Error('Credenciais inválidas');
-    const data = await res.json();
-    if (!data.access) throw new Error('Token não retornado');
+    let res;
+    try {
+      res = await fetch('https://carajas.oltcloud.co/api/token', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({username:user,password:pass})
+      });
+    } catch(_) { throw new Error(oltMsgErro(0, null, true)); }
+    let data = null; try { data = await res.json(); } catch(_) {}
+    if (!res.ok || !data || !data.access) throw new Error(oltMsgErro(res.status, data, false));
     await new Promise(r => chrome.storage.local.set({olt_sessao:{username:user,password:pass,access:data.access,refresh:data.refresh}},r));
     document.getElementById('olt-config-modal').style.display='none';
     toast('OLT Cloud configurado!','ok');
@@ -3598,8 +3611,9 @@ async function buscarOLT(logins) {
           method:'POST', headers:{'Content-Type':'application/json'},
           body: JSON.stringify({username:oltSessao.username,password:oltSessao.password})
         });
-        if (!loginRes.ok) { atualizarOLTStatus(`❌ Falha no login OLT (HTTP ${loginRes.status})`,'vermelho'); return; }
-        const ld=await loginRes.json(); oltToken=ld?.access||'';
+        let ld=null; try { ld=await loginRes.clone().json(); } catch(_) {}
+        if (!loginRes.ok || !ld?.access) { atualizarOLTStatus('❌ '+oltMsgErro(loginRes.status, ld, false),'vermelho'); return; }
+        oltToken=ld?.access||'';
         if (oltToken&&ld?.refresh) await new Promise(r=>chrome.storage.local.set({olt_sessao:{...oltSessao,access:oltToken,refresh:ld.refresh}},r));
       } catch(e) { atualizarOLTStatus(`❌ Erro de conexão OLT: ${e.message}`,'vermelho'); return; }
     }
