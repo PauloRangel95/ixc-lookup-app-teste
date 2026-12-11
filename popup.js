@@ -4291,21 +4291,51 @@ function fmtTempo(ms) {
   return `${String(min).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
 }
 
+// v1.13.0 — caminho único de logout forçado (timer, renovação falha, 401 do gate)
+let encerrandoSessao = false;
+function encerrarSessaoForcada(msg) {
+  if (encerrandoSessao) return;
+  encerrandoSessao = true;
+  pararTimerSessao();
+  if (msg) toast(msg, 'err');
+  setTimeout(() => {
+    Auth.clearSessao().then(() => {
+      historicoMem = [];
+      sessaoAtual = null; dadosAtual = null;
+      if (elAviso) elAviso.style.display = 'none';
+      mostrarLogin();
+    }).finally(() => { encerrandoSessao = false; });
+  }, 1500);
+}
+
+// v1.13.0 — eventos do gate do n8n (disparados por sessao-fetch.js em respostas 401)
+let ultimoToastGate = 0;
+function toastGate(msg) {
+  const agora = Date.now();
+  if (agora - ultimoToastGate < 5000) return false; // no máximo 1 toast a cada 5s
+  ultimoToastGate = agora;
+  toast(msg, 'err');
+  return true;
+}
+window.addEventListener('ixc-sessao-invalida', () => {
+  if (!sessaoAtual || encerrandoSessao) return; // já deslogado / saindo
+  toastGate('Sessão vencida. Faça login novamente.');
+  encerrarSessaoForcada(null); // toast já tratado (com debounce) acima
+});
+window.addEventListener('ixc-sem-permissao', (ev) => {
+  console.warn('[IXC] Sem permissão no webhook:', ev && ev.detail && ev.detail.webhook);
+  // a checagem renovou a sessão no servidor → sincroniza o timer local com o novo expira_em
+  Auth.getSessao().then(s => { if (s && s.sessao && sessaoAtual) sessaoAtual = s; }).catch(() => {});
+  toastGate('Você não tem permissão para esta ação.');
+});
+
 async function atualizarTempoSessao() {
   if (!sessaoAtual?.expira_em) return;
   const restante = sessaoAtual.expira_em - Date.now();
 
   if (restante <= 0) {
     // Sessão expirou — força logout
-    pararTimerSessao();
-    toast('⏰ Sessão expirada. Faça login novamente.','err');
-    setTimeout(() => {
-      Auth.clearSessao().then(() => {
-        sessaoAtual = null; dadosAtual = null;
-        if (elAviso) elAviso.style.display = 'none';
-        mostrarLogin();
-      });
-    }, 1500);
+    encerrarSessaoForcada('⏰ Sessão expirada. Faça login novamente.');
     return;
   }
 
@@ -4349,16 +4379,7 @@ if (elBtnEstender) {
       atualizarTempoSessao();
       toast('✓ Sessão renovada','ok');
     } else {
-      pararTimerSessao();
-      toast('Sessão vencida. Faça login novamente.','err');
-      setTimeout(() => {
-        Auth.clearSessao().then(() => {
-          historicoMem = [];
-          sessaoAtual = null; dadosAtual = null;
-          if (elAviso) elAviso.style.display = 'none';
-          mostrarLogin();
-        });
-      }, 1500);
+      encerrarSessaoForcada('Sessão vencida. Faça login novamente.');
     }
   });
 }
